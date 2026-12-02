@@ -1,0 +1,82 @@
+# Test build of the fix branches (fork only, not part of any pull request)
+name: Test build
+
+on:
+  push:
+    branches: [ci/test-build]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Linux (GCC, Debug with -Werror, unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build qt6-base-dev qt6-base-private-dev qt6-tools-dev \
+            qt6-tools-dev-tools qt6-l10n-tools qt6-svg-dev libgl-dev libbotan-2-dev libargon2-dev \
+            zlib1g-dev libminizip-dev libpcsclite-dev libqrencode-dev libreadline-dev libxi-dev \
+            libxtst-dev libusb-1.0-0-dev libkeyutils-dev
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWITH_TESTS=ON -DKPXC_FEATURE_DOCS=OFF -DKPXC_FEATURE_UPDATES=OFF
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Unit tests (changed areas)
+        working-directory: build
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --output-on-failure -R "testbrowser|testsharing|testmerge"
+
+  windows:
+    name: Windows (MSVC, Release, portable ZIP)
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          arch: win64_msvc2022_64
+          modules: qtimageformats
+          cache: true
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure (dependencies via vcpkg manifest, Qt from install-qt-action)
+        shell: pwsh
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=x64-windows
+          -DWITH_TESTS=ON
+          -DKPXC_FEATURE_DOCS=OFF
+          -DKPXC_FEATURE_UPDATES=OFF
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Unit tests (changed areas)
+        working-directory: build
+        run: ctest --output-on-failure -C Release -R "testbrowser|testsharing|testmerge"
+
+      - name: Package portable ZIP
+        working-directory: build
+        run: cpack -G ZIP
+
+      - name: Upload ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeePassXC-test-build-windows
+          path: build/*.zip
+          if-no-files-found: error
